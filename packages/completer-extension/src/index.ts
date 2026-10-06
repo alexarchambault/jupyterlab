@@ -473,6 +473,9 @@ const manager: JupyterFrontEndPlugin<ICompletionProviderManager> = {
         composite.showDocumentationPanel as boolean
       );
       manager.setContinuousHinting(composite.autoCompletion as boolean);
+      manager.setContinuousHintingTriggerCharacters(
+        composite.autoCompletionTriggerCharacters as string[]
+      );
       manager.setSuppressIfInlineCompleterActive(
         composite.suppressIfInlineCompleterActive as boolean
       );

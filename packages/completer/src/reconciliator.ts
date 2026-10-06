@@ -195,10 +195,13 @@ export class ProviderReconciliator implements IProviderReconciliator {
    *
    * @param completerIsVisible - The visible status of completer widget.
    * @param changed - CodeMirror changed argument.
+   * @param triggerCharacters - Characters which should open the completer
+   *  when typed, in addition to the identifier ones (optional).
    */
   async shouldShowContinuousHint(
     completerIsVisible: boolean,
-    changed: SourceChange
+    changed: SourceChange,
+    triggerCharacters?: readonly string[]
   ): Promise<boolean> {
     const applicableProviders = await this.applicableProviders();
     if (applicableProviders.length === 0) {
@@ -208,10 +211,15 @@ export class ProviderReconciliator implements IProviderReconciliator {
       return applicableProviders[0].shouldShowContinuousHint(
         completerIsVisible,
         changed,
-        this._context
+        this._context,
+        triggerCharacters
       );
     }
-    return this._defaultShouldShowContinuousHint(completerIsVisible, changed);
+    return this._defaultShouldShowContinuousHint(
+      completerIsVisible,
+      changed,
+      triggerCharacters
+    );
   }
 
   private _alignPrefixes(
@@ -313,14 +321,18 @@ export class ProviderReconciliator implements IProviderReconciliator {
 
   private _defaultShouldShowContinuousHint(
     completerIsVisible: boolean,
-    changed: SourceChange
+    changed: SourceChange,
+    triggerCharacters?: readonly string[]
   ): boolean {
     const mimeType = this._context?.editor?.model.mimeType ?? '';
     if (!isHintableMimeType(mimeType)) {
       return false;
     }
 
-    return !completerIsVisible && isContinuousHintingChange(changed);
+    return (
+      !completerIsVisible &&
+      isContinuousHintingChange(changed, triggerCharacters)
+    );
   }
 
   private _resolveFactory = (

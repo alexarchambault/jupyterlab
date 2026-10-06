@@ -96,6 +96,17 @@ export class CompletionProviderManager implements ICompletionProviderManager {
   }
 
   /**
+   * Set the characters which open the completer when typed in continuous
+   * hinting mode, in addition to the identifier ones.
+   */
+  setContinuousHintingTriggerCharacters(characters: readonly string[]): void {
+    this._panelHandlers.forEach(
+      handler => (handler.autoCompletionTriggerCharacters = characters)
+    );
+    this._autoCompletionTriggerCharacters = characters;
+  }
+
+  /**
    * Register a completer provider with the manager.
    *
    * @param {ICompletionProvider} provider - the provider to be registered.
@@ -213,6 +224,8 @@ export class CompletionProviderManager implements ICompletionProviderManager {
 
       // Update other handler attributes.
       handler.autoCompletion = this._autoCompletion;
+      handler.autoCompletionTriggerCharacters =
+        this._autoCompletionTriggerCharacters;
 
       if (editor) {
         handler.editor = editor;
@@ -439,6 +452,12 @@ export class CompletionProviderManager implements ICompletionProviderManager {
    * Flag to enable/disable continuous hinting.
    */
   private _autoCompletion: boolean;
+
+  /**
+   * Characters which trigger continuous hinting, in addition to the
+   * identifier ones.
+   */
+  private _autoCompletionTriggerCharacters: readonly string[] = [];
 
   private _activeProvidersChanged: Signal<ICompletionProviderManager, void>;
   private _selected: Signal<ICompletionProviderManager, ICompleterSelection>;

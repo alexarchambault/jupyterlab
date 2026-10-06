@@ -206,6 +206,30 @@ describe('completer/default/kernelprovider', () => {
         ).toBe(false);
       });
 
+      it('should trigger for a configured trigger character', () => {
+        expect(
+          provider.shouldShowContinuousHint(false, change('.'), context, ['.'])
+        ).toBe(true);
+        expect(
+          provider.shouldShowContinuousHint(false, change('a'), context, ['.'])
+        ).toBe(true);
+      });
+
+      it('should not trigger for a character which is not configured', () => {
+        expect(
+          provider.shouldShowContinuousHint(false, change(':'), context, ['.'])
+        ).toBe(false);
+        expect(
+          provider.shouldShowContinuousHint(false, change('..'), context, ['.'])
+        ).toBe(false);
+      });
+
+      it('should ignore trigger characters while visible', () => {
+        expect(
+          provider.shouldShowContinuousHint(true, change('.'), context, ['.'])
+        ).toBe(false);
+      });
+
       it('should not trigger on deletions or unknown changes', () => {
         expect(
           provider.shouldShowContinuousHint(

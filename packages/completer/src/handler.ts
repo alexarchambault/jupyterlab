@@ -130,6 +130,18 @@ export class CompletionHandler implements IDisposable {
   }
 
   /**
+   * Characters which open the completer when typed in continuous hinting
+   * mode, in addition to the identifier ones.
+   */
+  set autoCompletionTriggerCharacters(value: readonly string[]) {
+    this._autoCompletionTriggerCharacters = value;
+  }
+
+  get autoCompletionTriggerCharacters(): readonly string[] {
+    return this._autoCompletionTriggerCharacters;
+  }
+
+  /**
    * Dispose of the resources used by the handler.
    */
   dispose(): void {
@@ -352,7 +364,8 @@ export class CompletionHandler implements IDisposable {
       this._reconciliator.shouldShowContinuousHint &&
       (await this._reconciliator.shouldShowContinuousHint(
         this.completer.isVisible,
-        changed
+        changed,
+        this._autoCompletionTriggerCharacters
       )) &&
       this._isCurrentState(editor, state)
     ) {
@@ -605,6 +618,7 @@ export class CompletionHandler implements IDisposable {
   private _enabled = false;
   private _isDisposed = false;
   private _autoCompletion = false;
+  private _autoCompletionTriggerCharacters: readonly string[] = [];
   private _continuousInline = true;
   private _tabCompleterActive = false;
 }

@@ -123,18 +123,19 @@ export class KernelCompleterProvider implements ICompletionProvider {
 
   /**
    * Kernel provider will activate the completer in continuous mode after an
-   * identifier character.
+   * identifier character, or after one of the given trigger characters.
    */
   shouldShowContinuousHint(
     visible: boolean,
     changed: SourceChange,
-    context?: ICompletionContext
+    context?: ICompletionContext,
+    triggerCharacters?: readonly string[]
   ): boolean {
     const mimeType = context?.editor?.model.mimeType ?? '';
     if (!isHintableMimeType(mimeType)) {
       return false;
     }
 
-    return !visible && isContinuousHintingChange(changed);
+    return !visible && isContinuousHintingChange(changed, triggerCharacters);
   }
 }

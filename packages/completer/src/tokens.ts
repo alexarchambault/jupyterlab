@@ -133,11 +133,15 @@ export interface ICompletionProvider<
    *  completer widget
    * @param  changed - changed text.
    * @param  context - The context of the completer (optional).
+   * @param  triggerCharacters - Characters which should open the completer
+   *  when typed, in addition to the identifier ones, as configured by the
+   *  user (optional).
    */
   shouldShowContinuousHint?(
     completerIsVisible: boolean,
     changed: SourceChange,
-    context?: ICompletionContext
+    context?: ICompletionContext,
+    triggerCharacters?: readonly string[]
   ): boolean;
 }
 
@@ -541,9 +545,12 @@ export interface IProviderReconciliator {
    *
    * @param completerIsVisible - The visible status of completer widget.
    * @param changed - CodeMirror changed argument.
+   * @param triggerCharacters - Characters which should open the completer
+   *  when typed, in addition to the identifier ones (optional).
    */
   shouldShowContinuousHint(
     completerIsVisible: boolean,
-    changed: SourceChange
+    changed: SourceChange,
+    triggerCharacters?: readonly string[]
   ): Promise<boolean>;
 }

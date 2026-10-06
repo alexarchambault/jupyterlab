@@ -47,6 +47,12 @@ Once enabled, the completer is invoked after each character of a word that you t
 as long as it is not already open. It is not invoked when deleting text, nor in
 documents which do not contain code, such as Markdown files.
 
+Punctuation does not invoke it by default: after `obj.`, the completer only opens once
+the first character of the member name is typed. To have it open right after the dot,
+with all the members of `obj`, add `.` to the **Autocompletion trigger characters**
+setting (other single characters can be listed there too, for languages which use
+different separators).
+
 The other settings of this section allow you to:
 
 - **Completion providers rank setting**: order the providers, the suggestions of the

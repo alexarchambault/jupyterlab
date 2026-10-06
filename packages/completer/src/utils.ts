@@ -6,11 +6,19 @@ import type { SourceChange } from '@jupyter/ydoc';
 /**
  * Whether a source change should trigger continuous completion.
  *
- * Continuous completion is limited to a single identifier character so that
- * punctuation, whitespace, and multi-character edits such as pastes do not
- * open the completer.
+ * Continuous completion is limited to a single identifier character, or to
+ * a single one of the given trigger characters, so that other punctuation,
+ * whitespace, and multi-character edits such as pastes do not open the
+ * completer.
+ *
+ * @param changed - The source change.
+ * @param triggerCharacters - Characters which trigger continuous completion
+ *  in addition to the identifier ones, such as `.`.
  */
-export function isContinuousHintingChange(changed: SourceChange): boolean {
+export function isContinuousHintingChange(
+  changed: SourceChange,
+  triggerCharacters: readonly string[] = []
+): boolean {
   const sourceChange = changed.sourceChange;
   if (
     sourceChange == null ||
@@ -20,7 +28,10 @@ export function isContinuousHintingChange(changed: SourceChange): boolean {
   }
 
   const inserted = sourceChange.map(delta => delta.insert ?? '').join('');
-  return /^[\p{L}\p{N}\p{M}_$]$/u.test(inserted);
+  return (
+    /^[\p{L}\p{N}\p{M}_$]$/u.test(inserted) ||
+    triggerCharacters.includes(inserted)
+  );
 }
 
 /**

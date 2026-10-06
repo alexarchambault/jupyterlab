@@ -38,6 +38,17 @@
       "type": "boolean",
       "default": false
     },
+    "autoCompletionTriggerCharacters": {
+      "title": "Autocompletion trigger characters.",
+      "description": "Characters which open the completer when typed, in addition to the characters of identifiers, when autocompletion is enabled. For instance, [\".\"] opens the completer on the members of an object right after its dot.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1
+      },
+      "default": []
+    },
     "suppressIfInlineCompleterActive": {
       "title": "Suppress when the inline completer is active",
       "description": "Whether to suppress the tab completer when inline completions are presented.",
