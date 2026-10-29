@@ -785,7 +785,37 @@ export abstract class WidgetLSPAdapter<
    * the LSP server status changed or when a LSP feature is registered.
    */
   private _onLspSessionOrFeatureChanged(): void {
+    if (this._hasStaleConnection()) {
+      this.reloadConnection();
+      return;
+    }
     this._toggleVirtualDocumentUpdates(true);
+  }
+
+  /**
+   * Check if a virtual document is connected to a server which is no longer
+   * the best match for it, e.g. when a document-scoped server went away.
+   */
+  private _hasStaleConnection(): boolean {
+    if (!this._virtualDocument) {
+      return false;
+    }
+    const { connections, languageServerManager } = this.connectionManager;
+    const documents = [this._virtualDocument];
+    for (const virtualDocument of documents) {
+      const connection = connections.get(virtualDocument.uri);
+      if (connection) {
+        const [bestMatch] = languageServerManager.getMatchingServers({
+          language: virtualDocument.language,
+          documentPath: virtualDocument.path
+        });
+        if (bestMatch !== connection.serverIdentifier) {
+          return true;
+        }
+      }
+      documents.push(...virtualDocument.foreignDocuments.values());
+    }
+    return false;
   }
 
   private _toggleVirtualDocumentUpdates(retryConnection = false): void {

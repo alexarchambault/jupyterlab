@@ -43,7 +43,7 @@ const runtimeSpecs = {
     version: 2
   }
   /* eslint-enable  */
-};
+} satisfies NonNullable<ILanguageServerProvider.IFetchResult['specs']>;
 const runtimeSessions = {
   /* eslint-disable */
   pyright: {
@@ -54,7 +54,7 @@ const runtimeSessions = {
     status: 'started'
   }
   /* eslint-enable  */
-};
+} satisfies NonNullable<ILanguageServerProvider.IFetchResult['sessions']>;
 spy.mockImplementation((status, method, setting) => {
   return Promise.resolve({
     ok: true,
@@ -296,6 +296,118 @@ describe('@jupyterlab/lsp', () => {
           mimeType: 'text/python'
         });
         expect(match).toEqual(['pyls']);
+      });
+
+      it('should only match document-scoped servers for their documents', async () => {
+        const provider: ILanguageServerProvider = {
+          id: 'test-provider',
+          fetch: async () => ({
+            sessions: runtimeSessions as any,
+            specs: runtimeSpecs as any
+          }),
+          matchesDocument: (_, options) => options.documentPath === 'a.ipynb'
+        };
+        manager.registerProvider(provider);
+        await manager.fetchSessions();
+
+        expect(
+          manager.getMatchingServers({
+            language: 'python',
+            documentPath: 'a.ipynb'
+          })
+        ).toEqual(['pyright', 'pyls']);
+        expect(
+          manager.getMatchingServers({
+            language: 'python',
+            documentPath: 'b.ipynb'
+          })
+        ).toEqual(['pyls']);
+        expect(
+          manager
+            .getMatchingSpecs({ language: 'python', documentPath: 'b.ipynb' })
+            .has('pyright' as any)
+        ).toEqual(false);
+      });
+
+      it('should not match servers of a provider failing to match documents', async () => {
+        const errorSpy = jest.spyOn(console, 'error').mockImplementation();
+        manager.registerProvider({
+          id: 'test-provider',
+          fetch: async () => ({
+            sessions: runtimeSessions,
+            specs: runtimeSpecs
+          }),
+          matchesDocument: () => {
+            throw new Error('matching failed');
+          }
+        });
+        await manager.fetchSessions();
+        const options = { language: 'python', documentPath: 'a.ipynb' };
+
+        expect(manager.getMatchingServers(options)).toEqual(['pyls']);
+        expect([...manager.getMatchingSpecs(options).keys()]).toEqual(['pyls']);
+        expect(errorSpy).toHaveBeenCalled();
+        errorSpy.mockRestore();
+      });
+
+      it('should use the scope of the provider that replaces a server', async () => {
+        const fetch = async () => ({
+          sessions: runtimeSessions,
+          specs: runtimeSpecs
+        });
+        manager.registerProvider({
+          id: 'scoped-provider',
+          fetch,
+          matchesDocument: (_, options) => options.documentPath === 'a.ipynb'
+        });
+        const options = { language: 'python', documentPath: 'b.ipynb' };
+        await manager.fetchSessions();
+        expect(manager.getMatchingServers(options)).toEqual(['pyls']);
+
+        const globalProvider = manager.registerProvider({
+          id: 'global-provider',
+          fetch
+        });
+        await manager.fetchSessions();
+        expect(manager.getMatchingServers(options)).toContain('pyright');
+        expect([...manager.getMatchingSpecs(options).keys()]).toContain(
+          'pyright'
+        );
+
+        globalProvider.dispose();
+        await manager.fetchSessions();
+        expect(manager.getMatchingServers(options)).toEqual(['pyls']);
+      });
+
+      it('should rank document-scoped servers first when ranks are equal', async () => {
+        console.warn = jest.fn();
+        const provider: ILanguageServerProvider = {
+          id: 'test-provider',
+          fetch: async () => ({
+            sessions: runtimeSessions as any,
+            specs: runtimeSpecs as any
+          }),
+          matchesDocument: () => true
+        };
+        manager.registerProvider(provider);
+        await manager.fetchSessions();
+        manager.setConfiguration({ pyls: { rank: 60 } } as any);
+
+        expect(
+          manager.getMatchingServers({
+            language: 'python',
+            documentPath: 'a.ipynb'
+          })
+        ).toEqual(['pyls', 'pyright']);
+
+        manager.setConfiguration({});
+        expect(
+          manager.getMatchingServers({
+            language: 'python',
+            documentPath: 'a.ipynb'
+          })
+        ).toEqual(['pyright', 'pyls']);
+        expect(console.warn).not.toHaveBeenCalled();
       });
     });
     describe('#getMatchingSpecs', () => {

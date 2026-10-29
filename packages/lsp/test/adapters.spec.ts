@@ -511,6 +511,37 @@ describe('@jupyterlab/lsp', () => {
 
       expect(connectDocumentSpy).toHaveBeenCalledTimes(2);
     });
+
+    it('should reload the connection when its server is no longer the best match', async () => {
+      const { widgetAdapter, connectionManager } =
+        await createMockAdapter(adapterTracker);
+      const virtualDocument = widgetAdapter.virtualDocument!;
+      const reloadSpy = jest
+        .spyOn(widgetAdapter as any, 'reloadConnection')
+        .mockImplementation(() => undefined);
+      const getMatchingServersSpy = jest
+        .spyOn(connectionManager.languageServerManager, 'getMatchingServers')
+        .mockReturnValue(['old-server' as any]);
+      connectionManager.connections.set(virtualDocument.uri, {
+        isReady: true,
+        serverIdentifier: 'old-server'
+      } as any);
+
+      (connectionManager.languageServerManager.sessionsChanged as any).emit(
+        void 0
+      );
+      expect(reloadSpy).not.toHaveBeenCalled();
+      expect(getMatchingServersSpy).toHaveBeenCalledWith({
+        language: virtualDocument.language,
+        documentPath: virtualDocument.path
+      });
+
+      getMatchingServersSpy.mockReturnValue(['new-server' as any]);
+      (connectionManager.languageServerManager.sessionsChanged as any).emit(
+        void 0
+      );
+      expect(reloadSpy).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

@@ -117,6 +117,7 @@ export class LanguageServerManager implements ILanguageServerManager {
     this._serverSessions = new Map();
     this._serverSpecs = new Map();
     this._transports.clear();
+    this._scopedServers.clear();
     this._sessionsChanged.emit(void 0);
   }
 
@@ -140,6 +141,7 @@ export class LanguageServerManager implements ILanguageServerManager {
     this._serverSessions.clear();
     this._serverSpecs.clear();
     this._transports.clear();
+    this._scopedServers.clear();
 
     Signal.clearData(this);
   }
@@ -213,7 +215,10 @@ export class LanguageServerManager implements ILanguageServerManager {
     const matchingSessionsKeys: TLanguageServerId[] = [];
 
     for (const [key, session] of this._sessions.entries()) {
-      if (this.isMatchingSpec(options, session.spec)) {
+      if (
+        this.isMatchingSpec(options, session.spec) &&
+        this._isMatchingDocument(key, options)
+      ) {
         matchingSessionsKeys.push(key);
       }
     }
@@ -230,7 +235,10 @@ export class LanguageServerManager implements ILanguageServerManager {
     const result: TSpecsMap = new Map();
 
     for (const [key, specification] of this._specs.entries()) {
-      if (this.isMatchingSpec(options, specification)) {
+      if (
+        this.isMatchingSpec(options, specification) &&
+        this._isMatchingDocument(key, options)
+      ) {
         result.set(key, specification);
       }
     }
@@ -252,6 +260,7 @@ export class LanguageServerManager implements ILanguageServerManager {
       TLanguageServerId,
       ILanguageServerProvider.TTransportFactory
     >();
+    const scopedServers = new Map<TLanguageServerId, ILanguageServerProvider>();
 
     const serverData = await this._fetchServerData();
     if (serverData?.statusCode !== undefined) {
@@ -287,6 +296,16 @@ export class LanguageServerManager implements ILanguageServerManager {
         }
         this._mergeSnapshot(specs, data.specs);
         this._mergeSnapshot(sessions, data.sessions);
+        for (const key of [
+          ...this._snapshotKeys(data.specs),
+          ...this._snapshotKeys(data.sessions)
+        ]) {
+          if (registration.provider.matchesDocument) {
+            scopedServers.set(key, registration.provider);
+          } else {
+            scopedServers.delete(key);
+          }
+        }
         if (data.transport) {
           for (const [key, factory] of Object.entries(data.transport)) {
             transports.set(key as TLanguageServerId, factory);
@@ -299,6 +318,7 @@ export class LanguageServerManager implements ILanguageServerManager {
 
     this._statusCode = statusCode;
     this._transports = transports;
+    this._scopedServers = scopedServers;
     this._syncSnapshot(this._specs, specs);
     this._syncSnapshot(this._sessions, sessions);
     this._sessionsChanged.emit(void 0);
@@ -344,6 +364,11 @@ export class LanguageServerManager implements ILanguageServerManager {
     const aRank = this._configuration[a]?.rank ?? DEFAULT_RANK;
     const bRank = this._configuration[b]?.rank ?? DEFAULT_RANK;
     if (aRank == bRank) {
+      // document-scoped servers are more specific than global ones
+      const aScoped = this._scopedServers.has(a);
+      if (aScoped !== this._scopedServers.has(b)) {
+        return aScoped ? -1 : 1;
+      }
       this.warnOnce(
         `Two matching servers: ${a} and ${b} have the same rank; choose which one to use by changing the rank in Advanced Settings Editor`
       );
@@ -416,6 +441,36 @@ export class LanguageServerManager implements ILanguageServerManager {
 
     for (const [key, value] of entries) {
       target.set(key as TLanguageServerId, value);
+    }
+  }
+
+  /**
+   * Get the server identifiers of a provider snapshot.
+   */
+  private _snapshotKeys<T>(
+    source?: Map<TLanguageServerId, T> | { [key: string]: T }
+  ): TLanguageServerId[] {
+    if (!source) {
+      return [];
+    }
+    return (
+      source instanceof Map ? Array.from(source.keys()) : Object.keys(source)
+    ) as TLanguageServerId[];
+  }
+
+  /**
+   * Check if a server is in the scope of the requested document.
+   */
+  private _isMatchingDocument(
+    languageServerId: TLanguageServerId,
+    options: ILanguageServerManager.IGetServerIdOptions
+  ): boolean {
+    const provider = this._scopedServers.get(languageServerId);
+    try {
+      return provider?.matchesDocument?.(languageServerId, options) ?? true;
+    } catch (err) {
+      console.error(err);
+      return false;
     }
   }
 
@@ -527,6 +582,14 @@ export class LanguageServerManager implements ILanguageServerManager {
   private _transports = new Map<
     TLanguageServerId,
     ILanguageServerProvider.TTransportFactory
+  >();
+
+  /**
+   * Providers of servers scoped to specific documents.
+   */
+  private _scopedServers = new Map<
+    TLanguageServerId,
+    ILanguageServerProvider
   >();
 
   private _isDisposed = false;

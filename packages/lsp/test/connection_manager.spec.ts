@@ -216,6 +216,139 @@ describe('@jupyterlab/lsp', () => {
         expect(connectedSlot).toHaveBeenCalledTimes(1);
       });
 
+      it('should connect a replacement document while its old server is initializing', async () => {
+        const oldConnection = {
+          isReady: false,
+          dispose: jest.fn()
+        } as unknown as NonNullable<ReturnType<typeof manager.connections.get>>;
+        const replacementConnection = { isReady: true } as LSPConnection;
+        const replacement = new VirtualDocument({
+          language: document.language,
+          path: document.path,
+          foreignCodeExtractors: null as any,
+          standalone: false,
+          fileExtension: 'py',
+          hasLspSupportedFile: false
+        });
+        const connectSocketSpy = jest
+          .spyOn(manager as any, '_connectSocket')
+          .mockImplementationOnce(async () => {
+            manager.connections.set(document.uri, oldConnection);
+            return oldConnection;
+          })
+          .mockResolvedValueOnce(replacementConnection);
+        const connectedSlot = jest.fn();
+        manager.connected.connect(connectedSlot);
+        const options = {
+          capabilities: {},
+          virtualDocument: document,
+          language: document.language,
+          hasLspSupportedFile: document.hasLspSupportedFile
+        };
+
+        const oldConnect = manager.connect(options, 0.15, 0);
+        manager.unregisterDocument(document.uri);
+        document.dispose();
+        const newConnect = manager.connect({
+          ...options,
+          virtualDocument: replacement
+        });
+
+        await expect(newConnect).resolves.toBe(replacementConnection);
+        await expect(oldConnect).resolves.toBeUndefined();
+        expect(connectSocketSpy).toHaveBeenCalledTimes(2);
+        expect(connectedSlot).toHaveBeenCalledTimes(1);
+        expect(oldConnection.dispose).toHaveBeenCalledTimes(1);
+        replacement.dispose();
+      });
+
+      describe('with a document unregistered while connecting', () => {
+        let socket: WebSocket;
+        let defaultImplementation: ReturnType<typeof spy.getMockImplementation>;
+        let options: Parameters<typeof manager.connect>[0];
+
+        beforeEach(async () => {
+          /* eslint-disable camelcase */
+          const runtimeSpec = {
+            argv: [''],
+            display_name: 'pyright',
+            env: {},
+            languages: ['python'],
+            mime_types: ['text/python'],
+            version: 2
+          };
+          socket = { close: jest.fn() } as any as WebSocket;
+          defaultImplementation = spy.getMockImplementation();
+          spy.mockImplementation(() => Promise.reject(new Error('offline')));
+          languageServerManager.setConfiguration({
+            pyright: { rank: 100 }
+          } as any);
+          languageServerManager.registerProvider({
+            id: 'test-provider',
+            fetch: async () => ({
+              specs: { pyright: runtimeSpec } as any,
+              sessions: {
+                pyright: {
+                  handler_count: 0,
+                  last_handler_message_at: null,
+                  last_server_message_at: null,
+                  spec: runtimeSpec,
+                  status: 'started'
+                }
+              } as any,
+              transport: { pyright: () => socket }
+            })
+          });
+          /* eslint-enable camelcase */
+          await languageServerManager.fetchSessions();
+          options = {
+            capabilities: {},
+            virtualDocument: document,
+            language: document.language,
+            hasLspSupportedFile: document.hasLspSupportedFile
+          };
+        });
+
+        afterEach(() => {
+          manager.disconnect('pyright' as any);
+          spy.mockImplementation(defaultImplementation!);
+        });
+
+        it('should close the connection that no document uses', async () => {
+          const connect = manager.connect(options);
+          manager.unregisterDocument(document.uri);
+
+          await expect(connect).resolves.toBeUndefined();
+          expect(socket.close).toHaveBeenCalled();
+          expect(manager.connections.size).toBe(0);
+        });
+
+        it('should keep the connection that a replacement document uses', async () => {
+          const replacement = new VirtualDocument({
+            language: document.language,
+            path: document.path,
+            foreignCodeExtractors: null as any,
+            standalone: false,
+            fileExtension: 'py',
+            hasLspSupportedFile: false
+          });
+          const connect = manager.connect(options);
+          manager.unregisterDocument(document.uri);
+          const replacementConnect = manager.connect(
+            { ...options, virtualDocument: replacement },
+            0.15,
+            0
+          );
+
+          await expect(connect).resolves.toBeUndefined();
+          await replacementConnect;
+          const connection = manager.connections.get(replacement.uri);
+          expect(connection?.isDisposed).toBe(false);
+          expect(socket.close).not.toHaveBeenCalled();
+          replacement.dispose();
+        });
+      });
+
       it('should clear pending connect state when a connect fails', async () => {
         const connection = { isReady: true } as LSPConnection;
         const connectSocketSpy = jest

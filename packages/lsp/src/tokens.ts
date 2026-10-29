@@ -102,6 +102,21 @@ export interface ILanguageServerProvider {
    * Fetch runtime language server data.
    */
   fetch(): Promise<ILanguageServerProvider.IFetchResult | null>;
+
+  /**
+   * @alpha
+   *
+   * Whether a server contributed by this provider can handle a document.
+   *
+   * Lets providers scope servers to specific documents, e.g. a server
+   * backed by the kernel of a given notebook. Called only for servers whose
+   * spec matches the requested language. If not implemented, servers of this
+   * provider match any document of their languages.
+   */
+  matchesDocument?(
+    languageServerId: TLanguageServerId,
+    options: ILanguageServerManager.IGetServerIdOptions
+  ): boolean;
 }
 
 export namespace ILanguageServerProvider {
@@ -414,6 +429,12 @@ export namespace ILanguageServerManager {
      * Server specs mime type.
      */
     mimeType?: string;
+
+    /**
+     * Path of the document a server is requested for, used to match
+     * document-scoped servers (see `ILanguageServerProvider.matchesDocument`).
+     */
+    documentPath?: string;
   }
 }
 

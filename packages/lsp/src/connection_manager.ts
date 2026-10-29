@@ -411,22 +411,25 @@ export class DocumentConnectionManager implements ILSPDocumentConnectionManager 
     >();
     const pendingConnectionPromise = pendingConnectDelegate.promise;
     this._pendingConnections.set(uri, pendingConnectionPromise);
+    const isCurrent = () =>
+      this._pendingConnections.get(uri) === pendingConnectionPromise;
 
     void (async () => {
       try {
-        let connection = await this._connectSocket(options);
-        if (!connection) {
+        const connection = await this._connectSocket(options);
+        if (!connection || !isCurrent()) {
           pendingConnectDelegate.resolve(undefined);
           return;
         }
         if (!connection.isReady) {
+          const isReadyOrReplaced = () => connection.isReady || !isCurrent();
           try {
             // user feedback hinted that 40 seconds was too short and some users are willing to wait more;
             // to make the best of both worlds we first check frequently (6.6 times a second) for the first
             // 30 seconds, and show the warning early in case if something is wrong; we then continue retrying
             // for another 5 minutes, but only once per second.
             await untilReady(
-              () => connection!.isReady,
+              isReadyOrReplaced,
               Math.round((firstTimeoutSeconds * 1000) / 150),
               150
             );
@@ -436,7 +439,7 @@ export class DocumentConnectionManager implements ILSPDocumentConnectionManager 
             );
             try {
               await untilReady(
-                () => connection!.isReady,
+                isReadyOrReplaced,
                 60 * secondTimeoutMinutes,
                 1000
               );
@@ -450,6 +453,10 @@ export class DocumentConnectionManager implements ILSPDocumentConnectionManager 
           }
         }
 
+        if (!isCurrent()) {
+          pendingConnectDelegate.resolve(undefined);
+          return;
+        }
         this._connected.emit({ connection, virtualDocument });
         pendingConnectDelegate.resolve(connection);
       } catch (error) {
@@ -460,7 +467,7 @@ export class DocumentConnectionManager implements ILSPDocumentConnectionManager 
     try {
       return await pendingConnectionPromise;
     } finally {
-      if (this._pendingConnections.get(uri) === pendingConnectionPromise) {
+      if (isCurrent()) {
         this._pendingConnections.delete(uri);
       }
     }
@@ -470,6 +477,7 @@ export class DocumentConnectionManager implements ILSPDocumentConnectionManager 
    * Disconnect the signals of requested virtual document URI.
    */
   unregisterDocument(uri: string, emit: boolean = true): void {
+    this._pendingConnections.delete(uri);
     const connection = this.connections.get(uri);
     if (connection) {
       this.connections.delete(uri);
@@ -511,11 +519,13 @@ export class DocumentConnectionManager implements ILSPDocumentConnectionManager 
   ): Promise<LSPConnection | undefined> {
     let { language, capabilities, virtualDocument } = options;
 
+    const pendingConnection = this._pendingConnections.get(virtualDocument.uri);
     this.connectDocumentSignals(virtualDocument);
 
     const uris = DocumentConnectionManager.solveUris(virtualDocument, language);
     const matchingServers = this.languageServerManager.getMatchingServers({
-      language
+      language,
+      documentPath: virtualDocument.path
     });
 
     // for now use only the server with the highest rank.
@@ -538,6 +548,20 @@ export class DocumentConnectionManager implements ILSPDocumentConnectionManager 
 
     // if connecting for the first time, all documents subsequent documents will
     // be re-opened and synced
+    if (
+      this._pendingConnections.get(virtualDocument.uri) !== pendingConnection
+    ) {
+      // the document got unregistered meanwhile; other pending connects
+      // (e.g. of its replacement) may be about to use the same connection
+      if (
+        this._pendingConnections.size === 0 &&
+        !new Set(this.connections.values()).has(connection)
+      ) {
+        this.disconnect(connection.serverIdentifier as TLanguageServerId);
+        connection.dispose();
+      }
+      return;
+    }
     this.connections.set(virtualDocument.uri, connection);
 
     return connection;
@@ -630,7 +654,8 @@ export namespace DocumentConnectionManager {
 
     // for now take the best match only
     const serverOptions: ILanguageServerManager.IGetServerIdOptions = {
-      language
+      language,
+      documentPath: virtualDocument.path
     };
     const matchingServers = serverManager.getMatchingServers(serverOptions);
     const languageServerId =
