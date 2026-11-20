@@ -323,6 +323,19 @@ export namespace Document {
      * This must always be available and should come from the document model directly.
      */
     value: string;
+
+    /**
+     * @alpha
+     *
+     * Line put before the code of this block in the virtual document, if any.
+     *
+     * Lets language servers know where blocks (e.g. notebook cells) start, and
+     * get details about them. Called when the block gets added to the virtual
+     * document, with the number of lines the code of the block takes in it.
+     * The returned line must not contain new lines. It doesn't correspond to
+     * any line of the editor of the block.
+     */
+    headerLine?: (lineCount: number) => string;
   }
 
   /**

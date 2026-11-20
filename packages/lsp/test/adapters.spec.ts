@@ -4,6 +4,7 @@
  */
 
 import { LabShell } from '@jupyterlab/application';
+import type { CodeCell } from '@jupyterlab/cells';
 import { CodeEditor } from '@jupyterlab/codeeditor';
 import { CodeMirrorEditor } from '@jupyterlab/codemirror';
 import type {
@@ -22,10 +23,11 @@ import {
   WidgetLSPAdapter,
   WidgetLSPAdapterTracker
 } from '@jupyterlab/lsp';
+import type { NotebookPanel } from '@jupyterlab/notebook';
 import { NotebookAdapter } from '@jupyterlab/notebook';
 import { NBTestUtils } from '@jupyterlab/notebook/lib/testutils';
 import type { SessionContext } from '@jupyterlab/apputils';
-import type { KernelMessage, Session } from '@jupyterlab/services';
+import type { Kernel, KernelMessage, Session } from '@jupyterlab/services';
 import { ServerConnection } from '@jupyterlab/services';
 import { signalToPromise, sleep } from '@jupyterlab/testing';
 import { PromiseDelegate } from '@lumino/coreutils';
@@ -271,6 +273,143 @@ describe('@jupyterlab/lsp', () => {
       } finally {
         panel.dispose();
       }
+    });
+
+    describe('with a kernel asking for cell headers', () => {
+      let panel: NotebookPanel;
+      let adapter: NotebookAdapter;
+      let sessionContext: SessionContext;
+      let kernel: Kernel.IKernelConnection;
+      let kernelInfo: KernelMessage.IInfoReply;
+
+      /**
+       * Make the kernel reply with the given `lsp` kernel info.
+       */
+      function setKernelLsp(lsp: unknown): void {
+        Object.defineProperty(kernel, 'info', {
+          configurable: true,
+          value: Promise.resolve({ ...kernelInfo, lsp })
+        });
+      }
+
+      /**
+       * Get the header lines of the virtual document, parsed.
+       */
+      async function getCellHeaders(): Promise<unknown[]> {
+        await adapter.updateDocuments();
+        return adapter
+          .virtualDocument!.value.split('\n')
+          .filter(line => line.startsWith('#!! '))
+          .map(line => JSON.parse(line.slice(4)));
+      }
+
+      beforeEach(async () => {
+        const { options } = createManagers(adapterTracker);
+        const context = await NBTestUtils.createMockContext(true);
+        context.model.sharedModel.insertCells(0, [
+          { cell_type: 'code', source: 'a = 1\nb = 2' },
+          { cell_type: 'markdown', source: '# Title' }
+        ]);
+        panel = NBTestUtils.createNotebookPanel(context);
+        Widget.attach(panel, document.body);
+        sessionContext = context.sessionContext;
+        kernel = sessionContext.session!.kernel!;
+        kernelInfo = await kernel.info;
+        setKernelLsp({ cell_separator_prefix: '#!!' });
+        adapter = new NotebookAdapter(panel, options);
+        await adapter.ready;
+      });
+
+      afterEach(() => {
+        adapter.dispose();
+        panel.dispose();
+      });
+
+      describe('#editors', () => {
+        it('should put a header line before each cell', async () => {
+          const [codeCell, markdownCell] = panel.content.widgets;
+          const headers = await getCellHeaders();
+
+          expect(headers).toEqual([
+            {
+              id: codeCell.model.id,
+              index: 0,
+              cell_type: 'code',
+              lines: 2,
+              execution_count: null,
+              execution_state: 'idle',
+              edited_since_run: false
+            },
+            {
+              id: markdownCell.model.id,
+              index: 1,
+              cell_type: 'markdown',
+              lines: 1
+            }
+          ]);
+          expect(adapter.virtualDocument!.value).toMatch(
+            /^#!! .*\na = 1\nb = 2\n#!! .*\n# Title\n$/
+          );
+        });
+
+        it('should describe cells deleted before the update', async () => {
+          const blocks = adapter.editors;
+          const id = panel.content.widgets[0].model.id;
+          panel.content.model!.sharedModel.deleteCell(0);
+
+          await expect(
+            adapter.virtualDocument!.updateManager.updateDocuments(blocks)
+          ).resolves.toBeUndefined();
+          expect(adapter.virtualDocument!.value).toContain(`"id":"${id}"`);
+        });
+
+        it('should describe the state of code cells', async () => {
+          const codeCell = panel.content.widgets[0] as CodeCell;
+          codeCell.model.executionCount = 3;
+          codeCell.model.sharedModel.setSource('a = 2');
+
+          expect(await getCellHeaders()).toContainEqual(
+            expect.objectContaining({
+              execution_count: 3,
+              edited_since_run: true
+            })
+          );
+        });
+      });
+
+      describe('#onKernelChanged()', () => {
+        it('should reconnect when the cell separator prefix changes', async () => {
+          const reloadSpy = jest.spyOn(adapter as any, 'reloadConnection');
+          const change = {
+            name: 'kernel' as const,
+            oldValue: kernel,
+            newValue: kernel
+          };
+
+          await adapter.onKernelChanged(sessionContext, change);
+          expect(reloadSpy).not.toHaveBeenCalled();
+
+          setKernelLsp({ cell_separator_prefix: 'invalid\nprefix' });
+          await adapter.onKernelChanged(sessionContext, change);
+          expect(reloadSpy).toHaveBeenCalledTimes(1);
+          expect(await getCellHeaders()).toEqual([]);
+          expect(adapter.virtualDocument!.value).toEqual(
+            'a = 1\nb = 2\n\n\n# Title\n'
+          );
+        });
+
+        it('should drop the cell headers once the kernel is gone', async () => {
+          const reloadSpy = jest.spyOn(adapter as any, 'reloadConnection');
+
+          await adapter.onKernelChanged(sessionContext, {
+            name: 'kernel',
+            oldValue: kernel,
+            newValue: null
+          });
+          expect(reloadSpy).toHaveBeenCalledTimes(1);
+          expect(await getCellHeaders()).toEqual([]);
+        });
+      });
     });
   });
 

@@ -161,6 +161,44 @@ describe('@jupyterlab/lsp', () => {
         expect(document.lastSourceLine).toEqual(7);
         expect(document.lastVirtualLine).toEqual(13);
       });
+      it('should put header lines before blocks', () => {
+        const headed = new VirtualDocument({
+          language: 'python',
+          path: 'headed.ipynb',
+          foreignCodeExtractors: extractorManager,
+          standalone: false,
+          fileExtension: 'py',
+          hasLspSupportedFile: false
+        });
+        headed.blankLinesBetweenCells = 0;
+        const editor1 = {} as Document.IEditor;
+        const editor2 = {} as Document.IEditor;
+        headed.appendCodeBlock({
+          value: 'a = 1\nb = 2',
+          ceEditor: editor1,
+          type: 'code',
+          headerLine: lineCount => `#!! cell 1,\r\n${lineCount} lines`
+        });
+        headed.appendCodeBlock({
+          value: 'a + b',
+          ceEditor: editor2,
+          type: 'code',
+          headerLine: lineCount => `#!! cell 2,\n${lineCount} line`
+        });
+        expect(headed.value).toEqual(
+          '#!! cell 1, 2 lines\na = 1\nb = 2\n#!! cell 2, 1 line\na + b\n'
+        );
+        expect(headed.lastVirtualLine).toEqual(5);
+        expect(headed.lastSourceLine).toEqual(3);
+        // header lines aren't mapped to editors lines
+        expect(headed['virtualLines'].get(0)!.sourceLine).toBeNull();
+        expect(headed['virtualLines'].get(3)!.sourceLine).toBeNull();
+        expect(headed['virtualLines'].get(4)!.editor).toBe(editor2);
+        expect(headed['sourceLines'].get(1)!.virtualLine).toEqual(2);
+        expect(headed['sourceLines'].get(2)!.virtualLine).toEqual(4);
+        expect(headed['sourceLines'].get(2)!.editorLine).toEqual(0);
+        headed.dispose();
+      });
     });
     describe('#prepareCodeBlock', () => {
       it('should prepare a code block', () => {

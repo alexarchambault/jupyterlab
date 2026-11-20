@@ -3,6 +3,7 @@
 
 import type { SessionContext } from '@jupyterlab/apputils';
 import type { Cell, ICellModel } from '@jupyterlab/cells';
+import { isCodeCellModel } from '@jupyterlab/cells';
 import { IEditorMimeTypeService } from '@jupyterlab/codeeditor';
 import type {
   Document,
@@ -12,7 +13,7 @@ import type {
 import { untilReady, VirtualDocument, WidgetLSPAdapter } from '@jupyterlab/lsp';
 import type * as nbformat from '@jupyterlab/nbformat';
 import type { IObservableList } from '@jupyterlab/observables';
-import type { Session } from '@jupyterlab/services';
+import type { KernelMessage, Session } from '@jupyterlab/services';
 import { PromiseDelegate } from '@lumino/coreutils';
 import { Signal } from '@lumino/signaling';
 
@@ -119,12 +120,19 @@ export class NotebookAdapter extends WidgetLSPAdapter<NotebookPanel> {
       return [];
     }
 
-    return notebook.widgets.map(cell => {
-      return {
+    const prefix = this._cellSeparatorPrefix;
+    return notebook.widgets.map((cell, index) => {
+      const block: Document.ICodeBlockOptions = {
         ceEditor: this._getCellEditor(cell),
         type: cell.model.type,
         value: cell.model.sharedModel.getSource()
       };
+      if (prefix !== null) {
+        const header = cellHeader(cell.model, index);
+        block.headerLine = lineCount =>
+          `${prefix} ${JSON.stringify(header(lineCount))}`;
+      }
+      return block;
     });
   }
 
@@ -193,11 +201,17 @@ export class NotebookAdapter extends WidgetLSPAdapter<NotebookPanel> {
     change: Session.ISessionConnection.IKernelChangedArgs
   ): Promise<void> {
     if (!change.newValue) {
+      // keep the language of the previous kernel, but not its cell headers
+      if (this._cellSeparatorPrefix !== null) {
+        this._cellSeparatorPrefix = null;
+        this.reloadConnection();
+      }
       return;
     }
     try {
       // note: we need to wait until ready before updating language info
       const oldLanguageInfo = this._languageInfo;
+      const oldCellSeparatorPrefix = this._cellSeparatorPrefix;
       await untilReady(() => this.isDisposed || this.isReady(), -1);
       if (this.isDisposed) {
         return;
@@ -210,7 +224,8 @@ export class NotebookAdapter extends WidgetLSPAdapter<NotebookPanel> {
       if (
         oldLanguageInfo?.name != newLanguageInfo.name ||
         oldLanguageInfo?.mimetype != newLanguageInfo?.mimetype ||
-        oldLanguageInfo?.file_extension != newLanguageInfo?.file_extension
+        oldLanguageInfo?.file_extension != newLanguageInfo?.file_extension ||
+        oldCellSeparatorPrefix !== this._cellSeparatorPrefix
       ) {
         console.log(
           `Changed to ${this._languageInfo.name} kernel, reconnecting`
@@ -358,6 +373,21 @@ export class NotebookAdapter extends WidgetLSPAdapter<NotebookPanel> {
   }
 
   /**
+   * Create the virtual document, without empty lines between cells if
+   * they get header lines.
+   *
+   * Done here rather than in `createVirtualDocument`, so that it applies to
+   * the documents of sub-classes too.
+   */
+  protected initVirtual(): void {
+    super.initVirtual();
+    if (this._cellSeparatorPrefix !== null && this.virtualDocument) {
+      // cells are separated by their header lines
+      this.virtualDocument.blankLinesBetweenCells = 0;
+    }
+  }
+
+  /**
    * Get the metadata of notebook.
    */
   protected language_info(): ILanguageInfoMetadata {
@@ -424,11 +454,11 @@ export class NotebookAdapter extends WidgetLSPAdapter<NotebookPanel> {
    * Update the stored language info with the one from the notebook.
    */
   private async _updateLanguageInfo(): Promise<void> {
-    const language_info = (
-      await this.widget.context.sessionContext?.session?.kernel?.info
-    )?.language_info;
-    if (language_info) {
-      this._languageInfo = language_info;
+    const info =
+      await this.widget.context.sessionContext?.session?.kernel?.info;
+    if (info?.language_info) {
+      this._languageInfo = info.language_info;
+      this._cellSeparatorPrefix = cellSeparatorPrefix(info);
     } else {
       throw new Error(
         'Language info update failed (no session, kernel, or info available)'
@@ -513,7 +543,66 @@ export class NotebookAdapter extends WidgetLSPAdapter<NotebookPanel> {
    */
   private _languageInfo: ILanguageInfoMetadata;
 
+  /**
+   * Prefix of the header lines put before each cell in the virtual document,
+   * if the kernel asks for them (see `cellSeparatorPrefix`)
+   */
+  private _cellSeparatorPrefix: string | null = null;
+
   private _type: nbformat.CellType = 'code';
 
   private _readyDelegate = new PromiseDelegate<void>();
+}
+
+/**
+ * Prefix of the lines the kernel wants before each cell in the virtual document.
+ *
+ * Kernels ask for them with an `lsp` object in their `kernel_info_reply`,
+ * whose `cell_separator_prefix` is that prefix, like
+ * `"lsp": {"cell_separator_prefix": "//!!"}`. Each cell is then preceded by a
+ * line made of that prefix, a space, and a JSON object describing the cell
+ * (see `cellHeader`), and cells are not separated by empty lines any more.
+ */
+function cellSeparatorPrefix(info: KernelMessage.IInfoReply): string | null {
+  const lsp = 'lsp' in info ? info.lsp : undefined;
+  const prefix =
+    typeof lsp === 'object' && lsp !== null && 'cell_separator_prefix' in lsp
+      ? lsp.cell_separator_prefix
+      : undefined;
+  return typeof prefix === 'string' && prefix && !/[\r\n]/.test(prefix)
+    ? prefix
+    : null;
+}
+
+/**
+ * Get the details about a cell put on its header line in the virtual document,
+ * given the number of lines of the cell following its header line.
+ *
+ * The execution state of code cells is read later, when the virtual document
+ * gets updated, as their model may not be up to date yet; the cell may have
+ * been deleted by then.
+ */
+function cellHeader(
+  model: ICellModel,
+  index: number
+): (lineCount: number) => Record<string, unknown> {
+  const { id, type } = model;
+  return lineCount => {
+    const header: Record<string, unknown> = {
+      id,
+      index,
+      cell_type: type,
+      lines: lineCount
+    };
+    if (isCodeCellModel(model)) {
+      Object.assign(header, {
+        // null if the cell wasn't run, or if its outputs were cleared
+        execution_count: model.executionCount,
+        execution_state: model.executionState,
+        // whether its code changed since it was last run
+        edited_since_run: model.isDirty
+      });
+    }
+    return header;
+  };
 }
