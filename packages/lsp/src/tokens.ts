@@ -838,7 +838,8 @@ export namespace Method {
     PUBLISH_DIAGNOSTICS = 'textDocument/publishDiagnostics',
     SHOW_MESSAGE = 'window/showMessage',
     LOG_TRACE = '$/logTrace',
-    LOG_MESSAGE = 'window/logMessage'
+    LOG_MESSAGE = 'window/logMessage',
+    PROGRESS = '$/progress'
   }
 
   /** Client notifications */
@@ -856,7 +857,8 @@ export namespace Method {
     REGISTER_CAPABILITY = 'client/registerCapability',
     SHOW_MESSAGE_REQUEST = 'window/showMessageRequest',
     UNREGISTER_CAPABILITY = 'client/unregisterCapability',
-    WORKSPACE_CONFIGURATION = 'workspace/configuration'
+    WORKSPACE_CONFIGURATION = 'workspace/configuration',
+    WORK_DONE_PROGRESS_CREATE = 'window/workDoneProgress/create'
   }
 
   /** Client requests */
@@ -894,6 +896,13 @@ export interface IServerNotifyParams {
   [Method.ServerNotification.LOG_TRACE]: rpc.LogTraceParams;
   [Method.ServerNotification.PUBLISH_DIAGNOSTICS]: lsp.PublishDiagnosticsParams;
   [Method.ServerNotification.SHOW_MESSAGE]: lsp.ShowMessageParams;
+  /**
+   * Work done progress, or partial results of a request.
+   */
+  [Method.ServerNotification.PROGRESS]: {
+    token: lsp.ProgressToken;
+    value: unknown;
+  };
 }
 
 /**
@@ -917,6 +926,8 @@ export interface IServerRequestParams {
   [Method.ServerRequest.SHOW_MESSAGE_REQUEST]: lsp.ShowMessageRequestParams;
   [Method.ServerRequest.UNREGISTER_CAPABILITY]: lsp.UnregistrationParams;
   [Method.ServerRequest.WORKSPACE_CONFIGURATION]: lsp.ConfigurationParams;
+  [Method.ServerRequest
+    .WORK_DONE_PROGRESS_CREATE]: lsp.WorkDoneProgressCreateParams;
 }
 
 /**
@@ -927,6 +938,7 @@ export interface IServerResult {
   [Method.ServerRequest.SHOW_MESSAGE_REQUEST]: lsp.MessageActionItem | null;
   [Method.ServerRequest.UNREGISTER_CAPABILITY]: void;
   [Method.ServerRequest.WORKSPACE_CONFIGURATION]: any[];
+  [Method.ServerRequest.WORK_DONE_PROGRESS_CREATE]: null;
 }
 
 /**
@@ -1127,6 +1139,27 @@ export interface ILSPConnection extends ILspConnection, IObservableDisposable {
   /**
    * @alpha
    *
+   * Work the language server reports to be in progress, by progress token.
+   *
+   * Only filled for servers reporting progress of their own, which they
+   * only do if a feature declares the `window.workDoneProgress` client
+   * capability.
+   */
+  readonly workDoneProgress?: ReadonlyMap<
+    lsp.ProgressToken,
+    ILSPConnection.IWorkDoneProgress
+  >;
+
+  /**
+   * @alpha
+   *
+   * Signal emitted when `workDoneProgress` changes.
+   */
+  readonly workDoneProgressChanged?: ISignal<ILSPConnection, void>;
+
+  /**
+   * @alpha
+   *
    * Check if a capability is available in the server capabilities.
    */
   provides(capability: keyof lsp.ServerCapabilities): boolean;
@@ -1186,5 +1219,25 @@ export namespace ILSPConnection {
      * A signal used to cancel the request.
      */
     signal?: AbortSignal;
+  }
+
+  /**
+   * Work in progress in a language server, as last reported by it.
+   */
+  export interface IWorkDoneProgress {
+    /**
+     * What is being done, like "Indexing".
+     */
+    readonly title: string;
+
+    /**
+     * Details, like the current step.
+     */
+    readonly message?: string;
+
+    /**
+     * Completion percentage, between 0 and 100, if known.
+     */
+    readonly percentage?: number;
   }
 }

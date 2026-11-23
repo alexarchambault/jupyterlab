@@ -169,6 +169,23 @@ function createMethodMap<T, H, U extends keyof T = keyof T>(
   return result as T;
 }
 
+type WorkDoneProgress =
+  | lsp.WorkDoneProgressBegin
+  | lsp.WorkDoneProgressReport
+  | lsp.WorkDoneProgressEnd;
+
+/**
+ * Whether a `$/progress` value reports work done, not partial results.
+ */
+function isWorkDoneProgress(value: unknown): value is WorkDoneProgress {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'kind' in value &&
+    (value.kind === 'begin' || value.kind === 'report' || value.kind === 'end')
+  );
+}
+
 enum MessageKind {
   clientNotifiedServer,
   serverNotifiedClient,
@@ -285,6 +302,23 @@ export class LSPConnection extends LspWsConnection implements ILSPConnection {
    */
   get errorSignal(): ISignal<ILSPConnection, any> {
     return this._errorSignal;
+  }
+
+  /**
+   * Work the language server reports to be in progress, by progress token.
+   */
+  get workDoneProgress(): ReadonlyMap<
+    lsp.ProgressToken,
+    ILSPConnection.IWorkDoneProgress
+  > {
+    return this._workDoneProgress;
+  }
+
+  /**
+   * Signal emitted when `workDoneProgress` changes.
+   */
+  get workDoneProgressChanged(): ISignal<ILSPConnection, void> {
+    return this._workDoneProgressChanged;
   }
 
   /**
@@ -430,6 +464,8 @@ export class LSPConnection extends LspWsConnection implements ILSPConnection {
       super.close();
     } catch (e) {
       this._closingManually = false;
+    } finally {
+      this._clearWorkDoneProgress();
     }
   }
 
@@ -444,6 +480,7 @@ export class LSPConnection extends LspWsConnection implements ILSPConnection {
       .then(() => {
         const disposable = this.connection.onClose(() => {
           this._isConnected = false;
+          this._clearWorkDoneProgress();
           this._closeSignal.emit(this._closingManually);
         });
         this._disposables.push(disposable);
@@ -619,6 +656,47 @@ export class LSPConnection extends LspWsConnection implements ILSPConnection {
       }
     );
 
+    // Tokens are created by servers before they report progress with them.
+    // Progress with other tokens (that clients pass in requests) is ignored.
+    const progressTokens = new Set<lsp.ProgressToken>();
+    this.serverRequests['window/workDoneProgress/create'].setHandler(
+      async params => {
+        progressTokens.add(params.token);
+        return null;
+      }
+    );
+    this.serverNotifications['$/progress'].connect((_, params) => {
+      if (!progressTokens.has(params.token)) {
+        return;
+      }
+      const value = params.value;
+      if (!isWorkDoneProgress(value)) {
+        return;
+      }
+      const former = this._workDoneProgress.get(params.token);
+      if (value.kind === 'begin') {
+        this._workDoneProgress.set(params.token, {
+          title: value.title,
+          message: value.message,
+          percentage: value.percentage
+        });
+      } else if (value.kind === 'report' && former) {
+        this._workDoneProgress.set(params.token, {
+          ...former,
+          message: value.message ?? former.message,
+          percentage: value.percentage ?? former.percentage
+        });
+      } else if (value.kind === 'end') {
+        progressTokens.delete(params.token);
+        if (!this._workDoneProgress.delete(params.token)) {
+          return;
+        }
+      } else {
+        return;
+      }
+      this._workDoneProgressChanged.emit(void 0);
+    });
+
     this.serverRequests['workspace/configuration'].setHandler(async params => {
       return params.items.map(item => {
         // LSP: "If the client can’t provide a configuration setting for a given scope
@@ -638,8 +716,22 @@ export class LSPConnection extends LspWsConnection implements ILSPConnection {
 
   private _options: ILSPOptions;
 
+  private _clearWorkDoneProgress(): void {
+    if (this._workDoneProgress.size) {
+      this._workDoneProgress.clear();
+      this._workDoneProgressChanged.emit(void 0);
+    }
+  }
+
   private _closeSignal: Signal<ILSPConnection, boolean> = new Signal(this);
   private _errorSignal: Signal<ILSPConnection, any> = new Signal(this);
+  private _workDoneProgress = new Map<
+    lsp.ProgressToken,
+    ILSPConnection.IWorkDoneProgress
+  >();
+  private _workDoneProgressChanged: Signal<ILSPConnection, void> = new Signal(
+    this
+  );
   private _serverInitialized: Signal<
     ILSPConnection,
     lsp.ServerCapabilities<any>
